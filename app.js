@@ -95,7 +95,7 @@ function plError(m){
 }
 
 function demoBackend(){
-  const KEY = 'rota-demo-v4';
+  const KEY = 'rota-demo-v5';
   let db = null;
   try { db = JSON.parse(localStorage.getItem(KEY)); } catch(e) {}
   if (!db) db = seed();
@@ -304,8 +304,11 @@ function openForm({ title, fields, layout, submitLabel = 'Zapisz', onSubmit, onD
   if (onDelete) { const del = $('#delBtn'); del.onclick = () => { if (del.dataset.armed) return onDelete(); del.dataset.armed = '1'; del.textContent = 'Na pewno? Kliknij ponownie'; }; }
 }
 
+function pickFiles(input, accept){
+  return new Promise(res => { input.value = ''; input.accept = accept || ''; input.multiple = true; input.onchange = () => { const f = [...input.files]; input.multiple = false; res(f); }; input.click(); });
+}
 function pickFile(input, accept){
-  return new Promise(res => { input.value = ''; input.accept = accept || ''; input.onchange = () => res(input.files[0] || null); input.click(); });
+  return new Promise(res => { input.value = ''; input.accept = accept || ''; input.multiple = false; input.onchange = () => res(input.files[0] || null); input.click(); });
 }
 async function openFile(path, name){
   try {
@@ -972,50 +975,125 @@ function vWiecej(){
     ${item('profil','<path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0"/>','Profil i hasło', esc(S.me.imie) + ' · ' + esc(ROLE[S.me.rola] || ''))}</nav>`;
 }
 
-/* ---------- KSIĘGA TRADYCJI ---------- */
+/* ---------- KSIĘGA TRADYCJI: każda tradycja to osobny wpis ze zdjęciami ---------- */
+const zdjeciaOf = e => (Array.isArray(e.zdjecia) && e.zdjecia.length) ? e.zdjecia : (e.zdjecie ? [e.zdjecie] : []);
+const ksiegaSorted = () => [...S.data.ksiega].sort((a,b) => (a.kolejnosc - b.kolejnosc) || String(a.created_at).localeCompare(String(b.created_at)));
 function vKsiega(){
-  const list = [...S.data.ksiega].sort((a,b) => (a.kolejnosc - b.kolejnosc) || String(a.created_at).localeCompare(String(b.created_at)));
+  const list = ksiegaSorted();
   return `<div class="view-head"><div><h1>Księga tradycji</h1><p>${esc(CFG.NAZWA_DRUZYNY || '')}</p></div>
-    ${isKadra() ? `<button class="btn" data-act="ksiega-new">${ICON.plus}Nowa karta</button>` : ''}</div>
-    ${list.length ? list.map(e => `<article class="book">
-      ${e.okres ? `<div class="okres">${esc(e.okres)}</div>` : ''}<h3>${esc(e.tytul)}</h3>
-      ${e.zdjecie ? `<img data-path="${esc(e.zdjecie)}" alt="${esc(e.tytul)}">` : ''}
-      <div class="prose">${esc(e.tresc)}</div>
-      ${isKadra() ? `<div class="card-foot"><span></span><button class="btn small ghost" data-act="ksiega-edit" data-id="${e.id}">Edytuj</button></div>` : ''}</article>`).join('')
-    : `<div class="empty"><strong>Księga jest pusta</strong>${isKadra() ? 'Dodaj pierwszą kartę historii drużyny.' : ''}</div>`}`;
+    ${isKadra() ? `<div class="head-actions"><button class="btn" data-act="ksiega-new">${ICON.plus}Nowa tradycja</button><button class="btn black" data-act="ksiega-import">Wczytaj z pliku</button></div>` : ''}</div>
+    ${list.length ? `<div class="tr-list">${list.map(e => { const z = zdjeciaOf(e); return `<article class="card tap tr-item" data-act="ksiega-open" data-id="${e.id}" tabindex="0" role="button">
+      <div class="tr-thumb">${z.length ? `<img data-path="${esc(z[0])}" alt="">` : `<img src="logo.png" alt="" class="tr-logo">`}</div>
+      <div class="tr-txt">${e.okres ? `<div class="okres">${esc(e.okres)}</div>` : ''}<h3>${esc(e.tytul)}</h3>
+        <p class="meta tr-ex">${esc((e.tresc || '').slice(0, 160))}</p>
+        <div class="meta">${z.length ? `${z.length} ${z.length === 1 ? 'zdjęcie' : z.length < 5 ? 'zdjęcia' : 'zdjęć'}` : 'bez zdjęć'}</div></div></article>`; }).join('')}</div>`
+    : `<div class="empty"><strong>Księga jest pusta</strong>${isKadra() ? 'Dodaj pierwszą tradycję drużyny.' : ''}</div>`}`;
+}
+function ksiegaOpen(id){
+  const e = byId('ksiega', id); if (!e) return;
+  const z = zdjeciaOf(e), k = isKadra();
+  openSheet(e.tytul, `${e.okres ? `<div class="okres tr-okres">${esc(e.okres)}</div>` : ''}
+    ${z.length ? `<div class="tr-gallery">${z.map((p,i) => `<figure><button class="tr-ph" data-act="foto" data-path="${esc(p)}" aria-label="Powiększ zdjęcie ${i + 1}"><img data-path="${esc(p)}" alt="Zdjęcie ${i + 1}: ${esc(e.tytul)}"></button>
+      ${k ? `<button class="tr-del" data-act="foto-del" data-id="${e.id}" data-i="${i}" aria-label="Usuń zdjęcie ${i + 1}" title="Usuń zdjęcie">✕</button>` : ''}</figure>`).join('')}</div>` : ''}
+    ${k ? `<button class="btn black wide" data-act="foto-add" data-id="${e.id}" style="margin:6px 0 14px">${ICON.camera}Dodaj zdjęcia</button>` : ''}
+    <div class="prose tr-body">${esc(e.tresc || '')}</div>
+    ${k ? `<button class="btn ghost wide" data-act="ksiega-edit" data-id="${e.id}" style="margin-top:16px">${ICON.pen}Edytuj tekst</button>` : ''}`);
+  fillImages($('#sheetBody'));
+}
+async function ksiegaDodajZdjecia(id){
+  const e = byId('ksiega', id); if (!e) return;
+  const files = await pickFiles($('#photoInput'), 'image/*');
+  if (!files.length) return;
+  const btn = document.querySelector('[data-act=foto-add]');
+  try {
+    const nowe = [...zdjeciaOf(e)];
+    for (let i = 0; i < files.length; i++) {
+      if (btn) { btn.disabled = true; btn.textContent = `Wysyłam zdjęcie ${i + 1} z ${files.length}…`; }
+      const { blob } = await compressImage(files[i], 1600);
+      nowe.push(await backend.upload(`ksiega/${e.id}-${Date.now()}-${i}.jpg`, blob));
+    }
+    await backend.update('ksiega', e.id, { zdjecia: nowe, zdjecie: nowe[0] || null });
+    await loadAll(); render(); ksiegaOpen(e.id); toast(files.length === 1 ? 'Dodano zdjęcie' : `Dodano zdjęcia: ${files.length}`);
+  } catch(err) { toast('Nie udało się dodać zdjęcia: ' + err.message); ksiegaOpen(e.id); }
+}
+async function ksiegaUsunZdjecie(id, i, el){
+  const e = byId('ksiega', id); if (!e) return;
+  if (!el.dataset.armed) { el.dataset.armed = 1; el.textContent = 'Usuń?'; el.classList.add('armed'); setTimeout(() => { if (document.body.contains(el)) { delete el.dataset.armed; el.textContent = '✕'; el.classList.remove('armed'); } }, 3000); return; }
+  const z = [...zdjeciaOf(e)], [path] = z.splice(Number(i), 1);
+  try { await backend.update('ksiega', e.id, { zdjecia: z, zdjecie: z[0] || null }); await backend.removeFile(path); delete S.files[path]; await loadAll(); render(); ksiegaOpen(e.id); toast('Usunięto zdjęcie'); }
+  catch(err) { toast(err.message); }
+}
+function fotoPelne(path){
+  const box = document.createElement('div'); box.className = 'lightbox'; box.tabIndex = -1;
+  box.innerHTML = `<img alt="Zdjęcie"><button class="icon-btn" aria-label="Zamknij">✕</button>`;
+  box.querySelector('img').src = S.files[path] || '';
+  const close = () => { box.remove(); document.removeEventListener('keydown', esc_, true); };
+  const esc_ = ev => { if (ev.key === 'Escape') { ev.stopPropagation(); close(); } };
+  box.onclick = close; document.addEventListener('keydown', esc_, true);
+  document.body.appendChild(box); box.focus();
+}
+/* Wczytanie całej księgi z pliku przygotowanego z dokumentu Word (tradycje + zdjęcia) */
+const dataUrlToBlob = u => { const [h, b] = u.split(','); const bin = atob(b); const arr = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i); return new Blob([arr], { type: (h.match(/data:([^;]+)/) || [])[1] || 'image/jpeg' }); };
+async function ksiegaImport(){
+  const f = await pickFile($('#fileInput'), '.json,application/json');
+  if (!f) return;
+  let pack;
+  try { pack = JSON.parse(await f.text()); if (pack.format !== 'rota-ksiega-tradycji' || !Array.isArray(pack.wpisy)) throw 0; }
+  catch(e) { toast('To nie jest plik księgi tradycji'); return; }
+  const istn = new Set(S.data.ksiega.map(e => norm(e.tytul)));
+  const nowe = pack.wpisy.filter(w => w.tytul && !istn.has(norm(w.tytul)));
+  const zdj = nowe.reduce((a, w) => a + (w.zdjecia || []).length, 0);
+  openSheet('Wczytaj księgę tradycji', `<p>W pliku jest <b>${pack.wpisy.length}</b> tradycji. Do księgi trafi <b>${nowe.length}</b> nowych wpisów i <b>${zdj}</b> zdjęć.</p>
+    ${pack.wpisy.length - nowe.length ? `<p class="meta">Pominę ${pack.wpisy.length - nowe.length}, bo tradycje o tych nazwach już są w księdze.</p>` : ''}
+    <ol class="meta">${nowe.map(w => `<li>${esc(w.tytul)}${(w.zdjecia || []).length ? ` – ${w.zdjecia.length} zdj.` : ''}</li>`).join('')}</ol>
+    <p class="err"></p><button class="btn wide" id="impBtn" ${nowe.length ? '' : 'disabled'}>Wczytaj</button>`);
+  $('#impBtn').onclick = async () => {
+    const btn = $('#impBtn'); btn.disabled = true;
+    const base = Math.max(0, ...S.data.ksiega.map(x => x.kolejnosc || 0));
+    try {
+      for (let i = 0; i < nowe.length; i++) {
+        const w = nowe[i];
+        btn.textContent = `Wczytuję ${i + 1} z ${nowe.length}: ${w.tytul}…`;
+        const row = await backend.insert('ksiega', { tytul: w.tytul, okres: w.okres || '', tresc: w.tresc || '', kolejnosc: base + (Number(w.kolejnosc) || i + 1) });
+        const z = [];
+        for (let j = 0; j < (w.zdjecia || []).length; j++) z.push(await backend.upload(`ksiega/${row.id}-${Date.now()}-${j}.jpg`, dataUrlToBlob(w.zdjecia[j])));
+        if (z.length) await backend.update('ksiega', row.id, { zdjecia: z, zdjecie: z[0] });
+      }
+      await loadAll(); closeSheet(); render(); toast(`Wczytano tradycji: ${nowe.length}`);
+    } catch(e) { $('#sheetBody .err').textContent = 'Przerwano: ' + e.message + '. Wczytaj plik ponownie – gotowe wpisy zostaną pominięte.'; await loadAll(); render(); btn.disabled = false; btn.textContent = 'Wybierz plik ponownie'; btn.onclick = () => ksiegaImport(); }
+  };
 }
 function ksiegaForm(e){
-  let file = null, removePhoto = false;
+  let files = [];
   const maxK = Math.max(0, ...S.data.ksiega.map(x => x.kolejnosc || 0));
   openForm({
-    title: e ? 'Edytuj kartę księgi' : 'Nowa karta księgi',
+    title: e ? 'Edytuj tradycję' : 'Nowa tradycja',
     fields: [
-      { name:'tytul', label:'Tytuł', value:e?.tytul, required:true, placeholder:'np. Obóz w Bieszczadach' },
-      { name:'okres', label:'Rok lub okres', value:e?.okres, placeholder:'np. Lato 2025' },
-      { name:'kolejnosc', label:'Kolejność (mniejsza = wyżej)', type:'number', value:e?.kolejnosc ?? maxK + 1 },
-      { name:'tresc', label:'Treść', type:'textarea', cls:'tall', value:e?.tresc }
+      { name:'tytul', label:'Nazwa tradycji', value:e?.tytul, required:true },
+      { name:'okres', label:'Od kiedy / okres', value:e?.okres },
+      { name:'kolejnosc', label:'Kolejność', type:'number', value:e?.kolejnosc ?? maxK + 1 },
+      { name:'tresc', label:'Opis', type:'textarea', value:e?.tresc }
     ],
-    layout: F => `${F({ name:'tytul', label:'Tytuł', value:e?.tytul, placeholder:'np. Obóz w Bieszczadach' })}
-      <div class="two">${F({ name:'okres', label:'Rok lub okres', value:e?.okres, placeholder:'np. Lato 2025' })}${F({ name:'kolejnosc', label:'Kolejność', type:'number', value:e?.kolejnosc ?? maxK + 1 })}</div>
-      ${F({ name:'tresc', label:'Treść', type:'textarea', cls:'tall', value:e?.tresc })}`,
-    extra: `<div class="field"><span>Zdjęcie</span><div class="card" style="margin:0;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-      <span id="photoName" class="meta" style="flex:1">${e?.zdjecie ? 'Dodano zdjęcie' : 'Brak zdjęcia'}</span>
-      ${e?.zdjecie ? `<button type="button" class="btn small ghost" id="rmPhoto">Usuń</button>` : ''}
-      <button type="button" class="btn small black" id="pickPhoto">Wybierz zdjęcie</button></div></div>`,
+    layout: F => `${F({ name:'tytul', label:'Nazwa tradycji', value:e?.tytul, placeholder:'np. Ognisko przyrzeczeniowe' })}
+      <div class="two">${F({ name:'okres', label:'Od kiedy / okres', value:e?.okres, placeholder:'np. od 1994' })}${F({ name:'kolejnosc', label:'Kolejność na liście', type:'number', value:e?.kolejnosc ?? maxK + 1 })}</div>
+      ${F({ name:'tresc', label:'Opis tradycji', type:'textarea', cls:'tall', value:e?.tresc, placeholder:'Na czym polega, skąd się wzięła, kiedy ją obchodzimy…' })}`,
+    extra: e ? '' : `<div class="field"><span>Zdjęcia (opcjonalnie)</span><div class="card" style="margin:0;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <span id="photoName" class="meta" style="flex:1">Nie wybrano zdjęć</span>
+      <button type="button" class="btn small black" id="pickPhoto">${ICON.camera}Wybierz zdjęcia</button></div></div>`,
+    deleteLabel: 'Usuń tradycję',
     onSubmit: v => mutate(async () => {
       v.kolejnosc = Number(v.kolejnosc) || 0;
       const row = e ? await backend.update('ksiega', e.id, v) : await backend.insert('ksiega', v);
-      if (file) {
-        const { blob } = await compressImage(file, 1600);
-        const path = await backend.upload(`ksiega/${row.id}-${Date.now()}.jpg`, blob);
-        await backend.update('ksiega', row.id, { zdjecie:path });
-        if (e?.zdjecie) await backend.removeFile(e.zdjecie);
-      } else if (removePhoto && e?.zdjecie) { await backend.update('ksiega', e.id, { zdjecie:null }); await backend.removeFile(e.zdjecie); }
-    }, 'Zapisano kartę księgi'),
-    onDelete: e && (() => mutate(async () => { await backend.remove('ksiega', e.id); await backend.removeFile(e.zdjecie); }, 'Usunięto kartę'))
+      if (files.length) {
+        const z = [];
+        for (let i = 0; i < files.length; i++) { const { blob } = await compressImage(files[i], 1600); z.push(await backend.upload(`ksiega/${row.id}-${Date.now()}-${i}.jpg`, blob)); }
+        await backend.update('ksiega', row.id, { zdjecia: z, zdjecie: z[0] });
+      }
+      S.lastKsiega = row.id;
+    }, e ? 'Zapisano' : 'Dodano tradycję', () => ksiegaOpen(S.lastKsiega)),
+    onDelete: e && (() => mutate(async () => { await backend.remove('ksiega', e.id); for (const p of zdjeciaOf(e)) await backend.removeFile(p); }, 'Usunięto tradycję'))
   });
-  $('#pickPhoto').onclick = async () => { const f = await pickFile($('#photoInput'), 'image/*'); if (f) { file = f; $('#photoName').textContent = f.name; } };
-  if ($('#rmPhoto')) $('#rmPhoto').onclick = () => { removePhoto = true; file = null; $('#photoName').textContent = 'Zdjęcie zostanie usunięte'; };
+  if ($('#pickPhoto')) $('#pickPhoto').onclick = async () => { const f = await pickFiles($('#photoInput'), 'image/*'); if (f.length) { files = f; $('#photoName').textContent = f.length === 1 ? f[0].name : `Wybrano zdjęć: ${f.length}`; } };
 }
 
 /* ---------- SKŁADKI (tylko drużynowy) ---------- */
@@ -1194,6 +1272,11 @@ const actions = {
   'proba-download': id => { const p = byId('proby', id); openFile(p.plik, p.plik_nazwa); },
   'ksiega-new': () => ksiegaForm(),
   'ksiega-edit': id => ksiegaForm(byId('ksiega', id)),
+  'ksiega-open': id => ksiegaOpen(id),
+  'ksiega-import': () => ksiegaImport(),
+  'foto-add': id => ksiegaDodajZdjecia(id),
+  'foto-del': (id, el) => ksiegaUsunZdjecie(id, el.dataset.i, el),
+  'foto': (id, el) => fotoPelne(el.dataset.path),
   'install': async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; render(); },
   'logout': async () => { await backend.signOut(); S.user = S.me = null; closeSheet(); vAuth(); window.scrollTo(0,0); },
   'demo-reset': () => backend.reset(),
